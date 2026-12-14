@@ -13,70 +13,133 @@ public class BaseStationParser : IMessageParser
 
         ReadOnlySpan<char> span = rawData.AsSpan();
 
-        try
-        {
-            // Expected format: MSG,3,111,11111,4CA606,111111,2024/02/09,10:20:30.123,2024/02/09,10:20:30.123,,10000,,,50.1234,-1.2345,,,,,,0
-            // We use highly optimized Span reading.
-            string messageType = ReadNext(ref span);
-            string transmissionType = ReadNext(ref span);
-            string sessionId = ReadNext(ref span);
-            string aircraftId = ReadNext(ref span);
-            string hex = ReadNext(ref span);
-            string flightId = ReadNext(ref span);
-            string dateGenStr = ReadNext(ref span);
-            string timeGenStr = ReadNext(ref span);
-            string dateLogStr = ReadNext(ref span);
-            string timeLogStr = ReadNext(ref span);
-            string callsign = ReadNext(ref span).Trim();
-            string altitudeStr = ReadNext(ref span);
-            string groundSpeedStr = ReadNext(ref span);
-            string trackStr = ReadNext(ref span);
-            string latStr = ReadNext(ref span);
-            string lonStr = ReadNext(ref span);
-            string verticalRateStr = ReadNext(ref span);
-            string squawk = ReadNext(ref span);
-            string alertStr = ReadNext(ref span);
-            string emergencyStr = ReadNext(ref span);
-            string spiStr = ReadNext(ref span);
-            string isOnGroundStr = ReadNext(ref span);
-
-            if (messageType != "MSG") return false; // Optimization: we mostly care about MSG
-
-            DateTime.TryParse(dateGenStr, CultureInfo.InvariantCulture, out DateTime dateGen);
-            TimeSpan.TryParse(timeGenStr, CultureInfo.InvariantCulture, out TimeSpan timeGen);
-            DateTime.TryParse(dateLogStr, CultureInfo.InvariantCulture, out DateTime dateLog);
-            TimeSpan.TryParse(timeLogStr, CultureInfo.InvariantCulture, out TimeSpan timeLog);
-
-            int? altitude = string.IsNullOrEmpty(altitudeStr) ? null : int.Parse(altitudeStr);
-            int? groundSpeed = string.IsNullOrEmpty(groundSpeedStr) ? null : int.Parse(groundSpeedStr);
-            int? track = string.IsNullOrEmpty(trackStr) ? null : int.Parse(trackStr);
-            double? lat = string.IsNullOrEmpty(latStr) ? null : double.Parse(latStr, CultureInfo.InvariantCulture);
-            double? lon = string.IsNullOrEmpty(lonStr) ? null : double.Parse(lonStr, CultureInfo.InvariantCulture);
-            int? verticalRate = string.IsNullOrEmpty(verticalRateStr) ? null : int.Parse(verticalRateStr);
-
-            bool? alert = string.IsNullOrEmpty(alertStr) ? null : alertStr == "1" || alertStr.Equals("true", StringComparison.OrdinalIgnoreCase);
-            bool? emergency = string.IsNullOrEmpty(emergencyStr) ? null : emergencyStr == "1" || emergencyStr.Equals("true", StringComparison.OrdinalIgnoreCase);
-            bool? spi = string.IsNullOrEmpty(spiStr) ? null : spiStr == "1" || spiStr.Equals("true", StringComparison.OrdinalIgnoreCase);
-            bool? isOnGround = string.IsNullOrEmpty(isOnGroundStr) ? null : isOnGroundStr == "1" || isOnGroundStr.Equals("true", StringComparison.OrdinalIgnoreCase);
-
-            message = new BaseStationMessage(
-                messageType, transmissionType, sessionId, aircraftId, hex, flightId,
-                dateGen, timeGen, dateLog, timeLog,
-                string.IsNullOrEmpty(callsign) ? null : callsign,
-                altitude, groundSpeed, track, lat, lon, verticalRate,
-                string.IsNullOrEmpty(squawk) ? null : squawk,
-                alert, emergency, spi, isOnGround
-            );
-
-            return true;
-        }
-        catch
+        // Expected SBS-1 format:
+        // MSG,3,111,11111,4CA606,111111,2024/02/09,10:20:30.123,2024/02/09,10:20:30.123,,10000,,,50.1234,-1.2345,,,,,,0
+        string messageType = ReadNext(ref span).Trim();
+        if (!string.Equals(messageType, "MSG", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
+
+        string transmissionType = ReadNext(ref span).Trim();
+        string sessionId = ReadNext(ref span).Trim();
+        string aircraftId = ReadNext(ref span).Trim();
+        string hex = ReadNext(ref span).Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(hex))
+        {
+            return false;
+        }
+
+        string flightId = ReadNext(ref span).Trim();
+        string dateGenStr = ReadNext(ref span).Trim();
+        string timeGenStr = ReadNext(ref span).Trim();
+        string dateLogStr = ReadNext(ref span).Trim();
+        string timeLogStr = ReadNext(ref span).Trim();
+        string callsign = ReadNext(ref span).Trim();
+        string altitudeStr = ReadNext(ref span).Trim();
+        string groundSpeedStr = ReadNext(ref span).Trim();
+        string trackStr = ReadNext(ref span).Trim();
+        string latStr = ReadNext(ref span).Trim();
+        string lonStr = ReadNext(ref span).Trim();
+        string verticalRateStr = ReadNext(ref span).Trim();
+        string squawk = ReadNext(ref span).Trim();
+        string alertStr = ReadNext(ref span).Trim();
+        string emergencyStr = ReadNext(ref span).Trim();
+        string spiStr = ReadNext(ref span).Trim();
+        string isOnGroundStr = ReadNext(ref span).Trim();
+
+        DateTime.TryParse(dateGenStr, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dateGen);
+        TimeSpan.TryParse(timeGenStr, CultureInfo.InvariantCulture, out TimeSpan timeGen);
+        DateTime.TryParse(dateLogStr, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dateLog);
+        TimeSpan.TryParse(timeLogStr, CultureInfo.InvariantCulture, out TimeSpan timeLog);
+
+        // Real dump1090-fa / readsb feeds often emit decimal ground speed, track, or altitude (e.g., 452.3, 184.5).
+        int? altitude = TryParseRoundedInt(altitudeStr);
+        int? groundSpeed = TryParseRoundedInt(groundSpeedStr);
+        int? track = TryParseTrack(trackStr);
+        double? lat = TryParseDoubleInRange(latStr, -90.0, 90.0);
+        double? lon = TryParseDoubleInRange(lonStr, -180.0, 180.0);
+        int? verticalRate = TryParseRoundedInt(verticalRateStr);
+
+        bool? alert = TryParseFlag(alertStr);
+        bool? emergency = TryParseFlag(emergencyStr);
+        bool? spi = TryParseFlag(spiStr);
+        bool? isOnGround = TryParseFlag(isOnGroundStr);
+
+        message = new BaseStationMessage(
+            messageType.ToUpperInvariant(),
+            transmissionType,
+            sessionId,
+            aircraftId,
+            hex,
+            flightId,
+            dateGen,
+            timeGen,
+            dateLog,
+            timeLog,
+            string.IsNullOrEmpty(callsign) ? null : callsign.ToUpperInvariant(),
+            altitude,
+            groundSpeed,
+            track,
+            lat,
+            lon,
+            verticalRate,
+            string.IsNullOrEmpty(squawk) ? null : squawk,
+            alert,
+            emergency,
+            spi,
+            isOnGround
+        );
+
+        return true;
     }
 
-    private string ReadNext(ref ReadOnlySpan<char> span)
+    private static int? TryParseRoundedInt(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int intVal))
+        {
+            return intVal;
+        }
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double doubleVal)
+            && !double.IsNaN(doubleVal)
+            && !double.IsInfinity(doubleVal))
+        {
+            return (int)Math.Round(doubleVal, MidpointRounding.AwayFromZero);
+        }
+        return null;
+    }
+
+    private static int? TryParseTrack(string value)
+    {
+        int? parsed = TryParseRoundedInt(value);
+        if (!parsed.HasValue) return null;
+        int normalized = parsed.Value % 360;
+        return normalized < 0 ? normalized + 360 : normalized;
+    }
+
+    private static double? TryParseDoubleInRange(string value, double min, double max)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double result)
+            && !double.IsNaN(result)
+            && result >= min
+            && result <= max)
+        {
+            return result;
+        }
+        return null;
+    }
+
+    private static bool? TryParseFlag(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        if (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase)) return true;
+        if (value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase)) return false;
+        return null;
+    }
+
+    private static string ReadNext(ref ReadOnlySpan<char> span)
     {
         int commaIndex = span.IndexOf(',');
         if (commaIndex == -1)
@@ -85,11 +148,9 @@ public class BaseStationParser : IMessageParser
             span = ReadOnlySpan<char>.Empty;
             return result;
         }
-        else
-        {
-            string result = span.Slice(0, commaIndex).ToString();
-            span = span.Slice(commaIndex + 1);
-            return result;
-        }
+
+        string token = span.Slice(0, commaIndex).ToString();
+        span = span.Slice(commaIndex + 1);
+        return token;
     }
 }

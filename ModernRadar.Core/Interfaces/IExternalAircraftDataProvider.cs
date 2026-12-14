@@ -4,5 +4,5 @@ namespace ModernRadar.Core.Interfaces;
 
 public interface IExternalAircraftDataProvider
 {
-    Task EnrichAircraftAsync(Aircraft aircraft, CancellationToken cancellationToken = default);
+    Task EnrichAircraftAsync(Aircraft aircraft, bool allowOnlineFallback = false, CancellationToken cancellationToken = default);
 }

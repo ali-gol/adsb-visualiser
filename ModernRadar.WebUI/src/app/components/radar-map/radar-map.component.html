@@ -15,25 +15,55 @@
           <span class="relative inline-flex rounded-full h-3 w-3 bg-cyan-500"></span>
         </span>
       </h1>
-      <p class="text-sm text-cyan-400 mt-1 font-medium">{{ activeCount }} Active Flights</p>
+      <p class="text-sm text-cyan-400 mt-1 font-medium">
+        <ng-container *ngIf="searchQuery.trim(); else totalFlights">
+          {{ filteredFlights.length }} / {{ activeCount }} Active Flights
+        </ng-container>
+        <ng-template #totalFlights>{{ activeCount }} Active Flights</ng-template>
+      </p>
+
+      <!-- Flight Search / Filter -->
+      <div class="relative mt-3">
+        <input
+          type="text"
+          [value]="searchQuery"
+          (input)="onSearchChange($event)"
+          placeholder="Search callsign, reg, hex, model..."
+          aria-label="Filter active flights"
+          class="w-full rounded-xl bg-white/5 border border-white/10 px-3 py-2 pr-8 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-cyan-400/60 transition-colors"
+        />
+        <button
+          *ngIf="searchQuery"
+          type="button"
+          aria-label="Clear search"
+          (click)="clearSearch()"
+          class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs px-1">
+          &times;
+        </button>
+      </div>
     </div>
 
     <!-- Active Flight List -->
     <div class="flex-1 overflow-y-auto p-3 space-y-2 custom-scrollbar">
-      <div *ngFor="let ac of activeFlights"
-        class="p-3 bg-white/5 rounded-xl border border-white/5 hover:bg-white/10 transition-colors duration-200">
+      <button
+        type="button"
+        *ngFor="let ac of filteredFlights; trackBy: trackByHex"
+        (click)="selectAircraft(ac.hex, true)"
+        [class.border-cyan-400]="selectedFlight?.hex === ac.hex"
+        [class.bg-cyan-500/15]="selectedFlight?.hex === ac.hex"
+        class="w-full text-left p-3 bg-white/5 rounded-xl border border-white/5 hover:bg-white/10 transition-colors duration-200 cursor-pointer">
         <div class="flex justify-between items-start">
-          <div>
-            <p class="font-bold text-base text-gray-100">{{ ac.callsign || ac.hex }}</p>
-            <p class="text-xs text-gray-400">{{ ac.registration || 'N/A' }} &bull; {{ ac.model || 'N/A' }}</p>
+          <div class="min-w-0 pr-2">
+            <p class="font-bold text-base text-gray-100 truncate">{{ ac.callsign || ac.hex }}</p>
+            <p class="text-xs text-gray-400 truncate">{{ ac.registration || 'N/A' }} &bull; {{ ac.model || 'N/A' }}</p>
           </div>
-          <div class="text-right">
-            <p class="text-sm font-semibold text-cyan-300">{{ ac.altitude || 0 }} <span
+          <div class="text-right shrink-0">
+            <p class="text-sm font-semibold text-cyan-300">{{ ac.altitude ?? 0 }} <span
                 class="text-[10px] text-gray-400">ft</span></p>
-            <p class="text-xs text-gray-400">{{ ac.speed || 0 }} kts</p>
+            <p class="text-xs text-gray-400">{{ ac.speed ?? 0 }} kts</p>
           </div>
         </div>
-      </div>
+      </button>
 
       <!-- Empty State -->
       <div *ngIf="activeCount === 0" class="text-center p-6 text-gray-500 text-sm">
@@ -43,11 +73,51 @@
         </svg>
         Searching for airborne signals...
       </div>
+
+      <div *ngIf="activeCount > 0 && filteredFlights.length === 0" class="text-center p-6 text-gray-400 text-xs">
+        No flights matching "{{ searchQuery }}".
+      </div>
     </div>
   </div>
 
-  <app-aircraft-details-sidebar [aircraft]="selectedFlight" [details]="selectedDetails"
-    [isLoadingDetails]="isLoadingDetails" (close)="deselectAircraft()">
-  </app-aircraft-details-sidebar>
+  <!-- Basemap Switcher (100% Free, No API Key Required) -->
+  <div
+    class="absolute bottom-6 left-1/2 -translate-x-1/2 z-10 flex items-center space-x-1 p-1 rounded-xl bg-black/50 backdrop-blur-xl border border-white/10 shadow-lg text-xs font-medium">
+    <button
+      type="button"
+      (click)="setMapStyle('dark')"
+      [class.bg-cyan-500/25]="activeMapStyle === 'dark'"
+      [class.text-cyan-300]="activeMapStyle === 'dark'"
+      [class.text-slate-400]="activeMapStyle !== 'dark'"
+      class="px-3 py-1.5 rounded-lg hover:text-white transition-colors">
+      Dark
+    </button>
+    <button
+      type="button"
+      (click)="setMapStyle('osm-dark')"
+      [class.bg-cyan-500/25]="activeMapStyle === 'osm-dark'"
+      [class.text-cyan-300]="activeMapStyle === 'osm-dark'"
+      [class.text-slate-400]="activeMapStyle !== 'osm-dark'"
+      class="px-3 py-1.5 rounded-lg hover:text-white transition-colors">
+      OSM Dark
+    </button>
+    <button
+      type="button"
+      (click)="setMapStyle('satellite')"
+      [class.bg-cyan-500/25]="activeMapStyle === 'satellite'"
+      [class.text-cyan-300]="activeMapStyle === 'satellite'"
+      [class.text-slate-400]="activeMapStyle !== 'satellite'"
+      class="px-3 py-1.5 rounded-lg hover:text-white transition-colors">
+      Satellite
+    </button>
+  </div>
 
+  <app-aircraft-details-sidebar
+    [aircraft]="selectedFlight"
+    [details]="selectedDetails"
+    [imageUrls]="selectedImages"
+    [isLoadingDetails]="isLoadingDetails"
+    [isLoadingImages]="isLoadingImages"
+    (close)="deselectAircraft()">
+  </app-aircraft-details-sidebar>
 </div>

@@ -9,7 +9,18 @@ namespace ModernRadar.Infrastructure.Tracking;
 
 public class InMemoryTracker : IAircraftTracker
 {
-    private readonly ConcurrentDictionary<string, Aircraft> _tracker = new();
+    private sealed class TrackedAircraft
+    {
+        public object SyncRoot { get; } = new();
+        public Aircraft State { get; }
+
+        public TrackedAircraft(Aircraft state)
+        {
+            State = state;
+        }
+    }
+
+    private readonly ConcurrentDictionary<string, TrackedAircraft> _tracker = new(StringComparer.OrdinalIgnoreCase);
     private readonly ILogger<InMemoryTracker> _logger;
 
     public InMemoryTracker(ILogger<InMemoryTracker> logger)
@@ -24,41 +35,60 @@ public class InMemoryTracker : IAircraftTracker
         updatedAircraft = null;
         isNew = false;
 
-        if (string.IsNullOrEmpty(message.Hex)) return false;
+        if (string.IsNullOrWhiteSpace(message.Hex)) return false;
 
-        Aircraft aircraft = _tracker.AddOrUpdate(
-            message.Hex,
-            hex =>
+        string hex = message.Hex.Trim().ToUpperInvariant();
+        bool created = false;
+
+        if (!_tracker.TryGetValue(hex, out var entry))
+        {
+            var candidate = new TrackedAircraft(new Aircraft { Hex = hex });
+            if (_tracker.TryAdd(hex, candidate))
             {
-                var newAc = new Aircraft { Hex = hex };
-                UpdateAircraftState(newAc, message);
-                return newAc;
-            },
-            (hex, existing) =>
+                entry = candidate;
+                created = true;
+            }
+            else
             {
-                UpdateAircraftState(existing, message);
-                return existing;
-            });
+                entry = _tracker.GetOrAdd(hex, h => new TrackedAircraft(new Aircraft { Hex = h }));
+            }
+        }
 
-        // If this was added just now, LastSeen was set for the first time inside UpdateAircraftState, 
-        // we can check if it's new by just assuming AddOrUpdate returns it.
-        // A better approach for identifying strictly new vs update is using a separate bool.
-        // For simplicity, we treat it as new if it lacks basic info, but we'll use a local trick:
-        // isNew = it's a new instance.
-        isNew = string.IsNullOrEmpty(aircraft.Registration) 
-                && !string.IsNullOrEmpty(message.Hex) 
-                && aircraft.LastSeen == DateTime.UtcNow; // approximate, better to use TryAdd 
+        lock (entry.SyncRoot)
+        {
+            UpdateAircraftState(entry.State, message);
+            updatedAircraft = entry.State.Clone();
+        }
 
-        updatedAircraft = aircraft;
+        isNew = created;
         return true;
     }
 
-    private void UpdateAircraftState(Aircraft aircraft, BaseStationMessage msg)
+    public Aircraft? GetAircraft(string hex)
     {
-        // AddOrUpdate is thread-safe for reading/writing the dictionary, 
-        // but concurrent property updates might race. In this use-case, the newest data wins.
-        // For zero allocations we just overwrite.
-        if (msg.Callsign != null) aircraft.Callsign = msg.Callsign;
+        if (string.IsNullOrWhiteSpace(hex)) return null;
+        if (!_tracker.TryGetValue(hex.Trim(), out var entry)) return null;
+
+        lock (entry.SyncRoot)
+        {
+            return entry.State.Clone();
+        }
+    }
+
+    public void UpdateEnrichment(string hex, Action<Aircraft> updateAction)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return;
+        if (!_tracker.TryGetValue(hex.Trim(), out var entry)) return;
+
+        lock (entry.SyncRoot)
+        {
+            updateAction(entry.State);
+        }
+    }
+
+    private static void UpdateAircraftState(Aircraft aircraft, BaseStationMessage msg)
+    {
+        if (!string.IsNullOrWhiteSpace(msg.Callsign)) aircraft.Callsign = msg.Callsign;
         if (msg.Altitude.HasValue) aircraft.Altitude = msg.Altitude.Value;
         if (msg.GroundSpeed.HasValue) aircraft.Speed = msg.GroundSpeed.Value;
         if (msg.Track.HasValue) aircraft.Track = msg.Track.Value;
@@ -71,17 +101,30 @@ public class InMemoryTracker : IAircraftTracker
 
     public IEnumerable<Aircraft> GetActiveAircraft()
     {
-        return _tracker.Values;
+        var snapshot = new List<Aircraft>(_tracker.Count);
+        foreach (var entry in _tracker.Values)
+        {
+            lock (entry.SyncRoot)
+            {
+                snapshot.Add(entry.State.Clone());
+            }
+        }
+        return snapshot;
     }
 
     public void CleanupStaleAircraft(TimeSpan timeout)
     {
         var now = DateTime.UtcNow;
-        int initialCount = _tracker.Count;
 
         foreach (var kvp in _tracker)
         {
-            if (now - kvp.Value.LastSeen > timeout)
+            DateTime lastSeen;
+            lock (kvp.Value.SyncRoot)
+            {
+                lastSeen = kvp.Value.State.LastSeen;
+            }
+
+            if (now - lastSeen > timeout)
             {
                 if (_tracker.TryRemove(kvp.Key, out _))
                 {

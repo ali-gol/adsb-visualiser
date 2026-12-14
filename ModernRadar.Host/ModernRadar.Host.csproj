@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>dotnet-ModernRadar.Host-c2ed5544-fc6a-4952-b1bd-e18e815617ce</UserSecretsId>
+    <BuildAngularUI Condition="'$(BuildAngularUI)' == ''">true</BuildAngularUI>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,7 +25,7 @@
     <SpaRoot>..\ModernRadar.WebUI\</SpaRoot>
   </PropertyGroup>
 
-  <Target Name="DebugEnsureNodeEnv" BeforeTargets="Build" Condition="!Exists('$(SpaRoot)node_modules')">
+  <Target Name="DebugEnsureNodeEnv" BeforeTargets="Build" Condition="'$(BuildAngularUI)' != 'false' And !Exists('$(SpaRoot)node_modules')">
     <Message Importance="high" Text="npm paketleri bulunamadı. Kurulum yapılıyor, bu biraz sürebilir..." />
     <Exec Command="node --version" ContinueOnError="true">
       <Output TaskParameter="ExitCode" PropertyName="ErrorCode" />
@@ -33,7 +34,7 @@
     <Exec WorkingDirectory="$(SpaRoot)" Command="npm install" />
   </Target>
 
-  <Target Name="BuildAngularUI" BeforeTargets="Build">
+  <Target Name="BuildAngularUI" BeforeTargets="Build" Condition="'$(BuildAngularUI)' != 'false'">
     <Message Importance="high" Text="Angular UI derleniyor. Çıktılar angular.json ayarlarına göre doğrudan wwwroot içine gidecek..." />
     <Exec WorkingDirectory="$(SpaRoot)" Command="npm run build -- --configuration production" />
   </Target>

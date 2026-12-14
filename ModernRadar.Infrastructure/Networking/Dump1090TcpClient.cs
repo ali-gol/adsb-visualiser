@@ -13,6 +13,7 @@ public class Dump1090TcpClient : IRadarTcpClient, IDisposable
     private readonly ILogger<Dump1090TcpClient> _logger;
     private readonly string _ipAddress;
     private readonly int _port;
+    private readonly TimeSpan _reconnectDelay = TimeSpan.FromSeconds(5);
     private TcpClient? _tcpClient;
 
     public event Action<string>? OnMessageReceived;
@@ -33,27 +34,58 @@ public class Dump1090TcpClient : IRadarTcpClient, IDisposable
                 _logger.LogInformation("Attempting to connect to dump1090 at {IpAddress}:{Port}...", _ipAddress, _port);
                 _tcpClient = new TcpClient();
                 await _tcpClient.ConnectAsync(_ipAddress, _port, cancellationToken);
-                _logger.LogInformation("Connected successfully.");
+                _logger.LogInformation("Connected successfully to {IpAddress}:{Port}.", _ipAddress, _port);
 
                 var stream = _tcpClient.GetStream();
                 var reader = PipeReader.Create(stream);
 
-                await ProcessStreamAsync(reader, cancellationToken);
+                try
+                {
+                    await ProcessStreamAsync(reader, cancellationToken);
+                }
+                finally
+                {
+                    await reader.CompleteAsync();
+                }
+
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogWarning("Dump1090 stream closed by remote host. Reconnecting in {Seconds}s...", _reconnectDelay.TotalSeconds);
+                    await DelaySafelyAsync(_reconnectDelay, cancellationToken);
+                }
             }
-            catch (Exception ex) when (ex is SocketException or IOException)
-            {
-                _logger.LogWarning("Connection Lost - Retrying in 5 seconds. Error: {Message}", ex.Message);
-                await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
-            }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 _logger.LogInformation("Connection cancelled by token.");
                 break;
             }
+            catch (Exception ex) when (ex is SocketException or IOException)
+            {
+                _logger.LogWarning("Connection lost ({Message}). Retrying in {Seconds}s...", ex.Message, _reconnectDelay.TotalSeconds);
+                await DelaySafelyAsync(_reconnectDelay, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Unexpected TCP client error. Retrying in {Seconds}s...", _reconnectDelay.TotalSeconds);
+                await DelaySafelyAsync(_reconnectDelay, cancellationToken);
+            }
             finally
             {
                 _tcpClient?.Dispose();
+                _tcpClient = null;
             }
+        }
+    }
+
+    private static async Task DelaySafelyAsync(TimeSpan delay, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(delay, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Graceful shutdown during reconnect backoff
         }
     }
 
@@ -78,7 +110,7 @@ public class Dump1090TcpClient : IRadarTcpClient, IDisposable
         }
     }
 
-    private bool TryReadLine(ref ReadOnlySequence<byte> buffer, out ReadOnlySequence<byte> line)
+    private static bool TryReadLine(ref ReadOnlySequence<byte> buffer, out ReadOnlySequence<byte> line)
     {
         SequencePosition? position = buffer.PositionOf((byte)'\n');
 
@@ -95,10 +127,11 @@ public class Dump1090TcpClient : IRadarTcpClient, IDisposable
 
     private void ProcessLine(in ReadOnlySequence<byte> buffer)
     {
-        if (OnMessageReceived == null) return;
-        
+        var handler = OnMessageReceived;
+        if (handler == null) return;
+
         string message = Encoding.UTF8.GetString(buffer.IsSingleSegment ? buffer.First.Span : buffer.ToArray());
-        OnMessageReceived.Invoke(message.TrimEnd('\r'));
+        handler.Invoke(message.TrimEnd('\r'));
     }
 
     public void Dispose()

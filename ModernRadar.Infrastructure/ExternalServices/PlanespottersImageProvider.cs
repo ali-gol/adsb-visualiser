@@ -1,77 +1,161 @@
+using System.Net;
+using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
-using ModernRadar.Core.Entities;
 using ModernRadar.Core.Interfaces;
-using System.Text.Json;
 
 namespace ModernRadar.Infrastructure.ExternalServices;
 
 /// <summary>
-/// Fetches aircraft photos from Planespotters.net and returns multiple URLs for carousel.
+/// Fetches aircraft photos online from the free, no-API-key Planespotters.net public API.
+/// Queries by 24-bit ICAO Mode-S hex first (works even without BaseStation.sqb registration),
+/// then falls back to sanitized registration lookup. Caches both positive and negative results.
 /// </summary>
-public class PlanespottersImageProvider
+public class PlanespottersImageProvider : IAircraftImageProvider
 {
+    private const string BaseUrl = "https://api.planespotters.net/pub/photos";
     private readonly HttpClient _httpClient;
     private readonly IMemoryCache _cache;
     private readonly ILogger<PlanespottersImageProvider> _logger;
 
-    public PlanespottersImageProvider(HttpClient httpClient, IMemoryCache cache, ILogger<PlanespottersImageProvider> logger)
+    public PlanespottersImageProvider(
+        HttpClient httpClient,
+        IMemoryCache cache,
+        ILogger<PlanespottersImageProvider> logger)
     {
         _httpClient = httpClient;
         _cache = cache;
         _logger = logger;
-        _httpClient.DefaultRequestHeaders.Add("User-Agent", "ModernRadar/1.0 (Integration/Development)");
     }
 
-    public async Task EnrichImagesAsync(Aircraft aircraft, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<string>> GetImagesAsync(
+        string hex,
+        string? registration,
+        CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(aircraft.Registration)) return;
+        string? cleanHex = SqliteConnectionHelper.SanitizeDbField(hex)?.ToUpperInvariant();
+        string? cleanReg = SqliteConnectionHelper.SanitizeDbField(registration)?.ToUpperInvariant();
 
-        string cacheKey = $"ps_images_{aircraft.Registration}";
-        
-        if (_cache.TryGetValue(cacheKey, out List<string>? cachedUrls))
+        if (string.IsNullOrEmpty(cleanHex) && string.IsNullOrEmpty(cleanReg))
         {
-            if (cachedUrls != null && cachedUrls.Count > 0)
-            {
-                aircraft.ImageUrls = cachedUrls;
-                aircraft.ImageUrl = cachedUrls[0];
-            }
-            return;
+            return Array.Empty<string>();
         }
+
+        string cacheKey = !string.IsNullOrEmpty(cleanHex)
+            ? $"ps_images_hex_{cleanHex}"
+            : $"ps_images_reg_{cleanReg}";
+
+        if (_cache.TryGetValue(cacheKey, out IReadOnlyList<string>? cached) && cached != null)
+        {
+            return cached;
+        }
+
+        bool encounteredTransientError = false;
+        var urls = new List<string>();
+
+        // 1. Primary lookup by ICAO 24-bit Hex (most reliable, works without BaseStation.sqb entry)
+        if (!string.IsNullOrEmpty(cleanHex))
+        {
+            var (hexUrls, hexError) = await FetchEndpointAsync($"{BaseUrl}/hex/{Uri.EscapeDataString(cleanHex)}", cancellationToken);
+            urls.AddRange(hexUrls);
+            encounteredTransientError |= hexError;
+        }
+
+        // 2. Fallback lookup by sanitized Registration if hex returned no photos (and we weren't rate-limited/offline)
+        if (urls.Count == 0 && !encounteredTransientError && !string.IsNullOrEmpty(cleanReg))
+        {
+            var (regUrls, regError) = await FetchEndpointAsync($"{BaseUrl}/reg/{Uri.EscapeDataString(cleanReg)}", cancellationToken);
+            urls.AddRange(regUrls);
+            encounteredTransientError |= regError;
+        }
+
+        IReadOnlyList<string> result = urls.Count > 0 ? urls : Array.Empty<string>();
+
+        TimeSpan ttl = result.Count > 0
+            ? TimeSpan.FromHours(6)
+            : encounteredTransientError
+                ? TimeSpan.FromMinutes(2)
+                : TimeSpan.FromMinutes(15);
+
+        _cache.Set(cacheKey, result, ttl);
+        return result;
+    }
+
+    private async Task<(List<string> Urls, bool TransientError)> FetchEndpointAsync(string url, CancellationToken cancellationToken)
+    {
+        var urls = new List<string>();
 
         try
         {
-            var response = await _httpClient.GetAsync($"https://api.planespotters.net/pub/photos/reg/{aircraft.Registration}", cancellationToken);
-            if (response.IsSuccessStatusCode)
+            using var response = await _httpClient.GetAsync(url, cancellationToken);
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                var content = await response.Content.ReadAsStringAsync(cancellationToken);
-                using var json = JsonDocument.Parse(content);
-                var root = json.RootElement;
+                return (urls, false);
+            }
 
-                if (root.TryGetProperty("photos", out var photos) && photos.GetArrayLength() > 0)
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                _logger.LogWarning("Planespotters API rate limit (429) hit for {Url}", url);
+                return (urls, true);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogDebug("Planespotters returned HTTP {Status} for {Url}", response.StatusCode, url);
+                return (urls, true);
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+
+            if (doc.RootElement.TryGetProperty("photos", out var photos) && photos.ValueKind == JsonValueKind.Array)
+            {
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var photo in photos.EnumerateArray())
                 {
-                    var urls = new List<string>();
-                    for (int i = 0; i < photos.GetArrayLength(); i++)
+                    string? src = ExtractPhotoSrc(photo);
+                    if (!string.IsNullOrWhiteSpace(src) && seen.Add(src))
                     {
-                        var photo = photos[i];
-                        if (photo.TryGetProperty("thumbnail_large", out var thumb) && thumb.TryGetProperty("src", out var src))
-                        {
-                            urls.Add(src.GetString() ?? string.Empty);
-                        }
-                    }
-
-                    if (urls.Count > 0)
-                    {
-                        aircraft.ImageUrls = urls;
-                        aircraft.ImageUrl = urls[0];
-                        _cache.Set(cacheKey, urls, TimeSpan.FromHours(6));
+                        urls.Add(src);
                     }
                 }
             }
+
+            return (urls, false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Planespotters image fetch failed for {Reg}", aircraft.Registration);
+            // Timeouts, DNS failures, offline networks, malformed JSON -> degrade gracefully without crashing caller.
+            _logger.LogDebug(ex, "Planespotters photo fetch failed for {Url}", url);
+            return (urls, true);
         }
+    }
+
+    private static string? ExtractPhotoSrc(JsonElement photo)
+    {
+        if (photo.TryGetProperty("thumbnail_large", out var large)
+            && large.ValueKind == JsonValueKind.Object
+            && large.TryGetProperty("src", out var largeSrc)
+            && largeSrc.ValueKind == JsonValueKind.String)
+        {
+            string? value = largeSrc.GetString()?.Trim();
+            if (!string.IsNullOrWhiteSpace(value)) return value;
+        }
+
+        if (photo.TryGetProperty("thumbnail", out var thumb)
+            && thumb.ValueKind == JsonValueKind.Object
+            && thumb.TryGetProperty("src", out var thumbSrc)
+            && thumbSrc.ValueKind == JsonValueKind.String)
+        {
+            string? value = thumbSrc.GetString()?.Trim();
+            if (!string.IsNullOrWhiteSpace(value)) return value;
+        }
+
+        return null;
     }
 }

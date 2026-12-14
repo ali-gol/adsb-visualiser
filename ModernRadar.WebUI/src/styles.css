@@ -11,3 +11,32 @@ html, body {
   background-color: #121212;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
 }
+
+/* Dark glassmorphism styling for dynamically created Leaflet popups */
+.radar-tooltip .leaflet-popup-content-wrapper {
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  border: 1px solid rgba(0, 255, 204, 0.45);
+  border-radius: 10px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.radar-tooltip .leaflet-popup-tip {
+  background: rgba(15, 23, 42, 0.92);
+  border-right: 1px solid rgba(0, 255, 204, 0.45);
+  border-bottom: 1px solid rgba(0, 255, 204, 0.45);
+}
+
+.radar-tooltip .leaflet-popup-close-button {
+  color: #94a3b8;
+}
+
+.radar-tooltip .leaflet-popup-close-button:hover {
+  color: #00ffcc;
+}
+
+/* Optional CSS dark-mode filter when using standard OpenStreetMap tiles */
+.osm-dark-map .leaflet-tile-pane {
+  filter: brightness(0.62) invert(1) contrast(2.6) hue-rotate(200deg) saturate(0.35);
+}

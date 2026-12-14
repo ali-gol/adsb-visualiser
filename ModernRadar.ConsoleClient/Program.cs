@@ -13,11 +13,20 @@ class Program
     {
         Console.Title = "ModernRadar Terminal Dashboard";
 
-        AnsiConsole.MarkupLine("[bold cyan] ModernRadar Live Dashboard Initiating...[/]");
+        string hubUrl = "http://localhost:5000/radarhub";
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals("--url", StringComparison.OrdinalIgnoreCase))
+            {
+                hubUrl = args[i + 1];
+            }
+        }
+
+        AnsiConsole.MarkupLine($"[bold cyan] ModernRadar Live Dashboard Initiating ({hubUrl})...[/]");
 
         // SignalR Connection Setup
         var hubConnection = new HubConnectionBuilder()
-            .WithUrl("http://localhost:5000/radarhub") // Ensure this matches Host url. We'll assume default 5000.
+            .WithUrl(hubUrl)
             .WithAutomaticReconnect()
             .Build();
 

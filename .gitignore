@@ -4,6 +4,7 @@
 # Derleme çıktıları
 [Bb]in/
 [Oo]bj/
+publish/
 
 # Visual Studio & Rider
 .vs/

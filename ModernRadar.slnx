@@ -4,4 +4,5 @@
   <Project Path="ModernRadar.Host/ModernRadar.Host.csproj" />
   <Project Path="ModernRadar.Infrastructure/ModernRadar.Infrastructure.csproj" />
   <Project Path="ModernRadar.Simulator/ModernRadar.Simulator.csproj" />
+  <Project Path="ModernRadar.Tests/ModernRadar.Tests.csproj" />
 </Solution>

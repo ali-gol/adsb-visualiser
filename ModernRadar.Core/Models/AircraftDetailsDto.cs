@@ -3,15 +3,15 @@ namespace ModernRadar.Core.Models;
 public record AircraftDetailsDto(
     string Hex,
     string? Registration,
-    string? ModelName, // This is the simple ICAOTypeCode or short model
-    string? AircraftModelName, // Full model name from StandingData
+    string? ModelName,
+    string? AircraftModelName,
     string? ManufacturerName,
     string? Owner,
     string? RegistrationCountry,
     string? CountryIsoCode,
-    string? ImageUrl, // Primary image
-    List<string> ImageUrls, // All images for carousel
-    string? Country, // Keep for backward compatibility or UI simplified
+    string? ImageUrl,
+    List<string> ImageUrls,
+    string? Country,
     string? OriginIata,
     string? DestinationIata,
     string? AirlineIata,
@@ -24,5 +24,7 @@ public record AircraftDetailsDto(
     string? CountryName,
     string? CountryCode,
     DateTime? ScheduledDeparture,
-    DateTime? EstimatedDeparture
+    DateTime? EstimatedDeparture,
+    string? OriginAirportName = null,
+    string? DestinationAirportName = null
 );

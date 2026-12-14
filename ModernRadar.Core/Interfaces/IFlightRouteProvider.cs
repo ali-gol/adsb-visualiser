@@ -1,5 +1,3 @@
-using ModernRadar.Core.Models;
-
 namespace ModernRadar.Core.Interfaces;
 
 public interface IFlightRouteProvider
@@ -14,5 +12,7 @@ public record FlightRouteDto(
     string? DestinationName,
     string? AirlineName,
     string? AirlineIata,
-    string? AirlineLogo
+    string? AirlineLogo,
+    string? OriginCity = null,
+    string? DestinationCity = null
 );

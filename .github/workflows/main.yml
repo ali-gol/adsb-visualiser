@@ -89,7 +89,7 @@ jobs:
 
       - name: Set Release Tag
         id: vars
-        run: echo "tag=v1.0.${{ github.run_number }}" >> $GITHUB_OUTPUT
+        run: echo "tag=v1.1.${{ github.run_number }}" >> $GITHUB_OUTPUT
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
